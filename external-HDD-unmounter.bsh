@@ -1,8 +1,10 @@
 #!/bin/bash
 set -euo pipefail
-fstrim -v /mnt/external-HDD || true #triming data, ideally aditionally to discad=async
-sudo umount /mnt/external-HDD || true
-sudo cryptsetup luksClose backup-data || true
+if mountpoint -q /mnt/external-HDD; then
+  fstrim -v /mnt/external-HDD || true #triming data, ideally aditionally to discad=async
+fi
+sudo umount -q /mnt/external-HDD || true
+sudo cryptsetup luksClose -q backup-data || true
 if ! mountpoint -q /mnt/external-HDD ; then
     echo "Unmount successful."
 else

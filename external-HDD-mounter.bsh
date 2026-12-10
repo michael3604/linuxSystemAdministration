@@ -12,11 +12,13 @@ argParse "$@" #parses the actual arguments according to the definitions above
 #	chattr +i /mnt/external-HDD
 #	sudo apt install cryptsetup
 
-[[ -d /mnt/external-HDD/data ]] && err "a disk seems to be mounted already."
-
-### unmount external-HDD to create a known state
-sudo umount /mnt/external-HDD 2>/dev/null || true
-sudo cryptsetup luksClose backup-data 2>/dev/null || true
+if [[ -d /mnt/external-HDD/data ]]; then
+  vrb "already mounted"
+  exit 0
+else
+  vrb "making sure the disk is unmounted to create a known state"
+  /scripts/external-HDD-unmounter.bsh || err "error unmounting to create a known state."
+fi
 
 ### mount external-HDD
 source /etc/3604/backupDiskPartitions

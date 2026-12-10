@@ -98,5 +98,7 @@ inf "backing up main root"
 /scripts/backup-borg.bsh --prune || wrn "borg pruning failed"
 ### postprocessing
 # monthly zfs scrubber
+btrfs balance start -dusage=80 /
+fstrim -v /
 success
 inf "$0 completed"
