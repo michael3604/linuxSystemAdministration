@@ -1,14 +1,78 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
-if mountpoint -q /mnt/external-HDD; then
-  fstrim -v /mnt/external-HDD || true #triming data, ideally aditionally to discad=async
+#set -x
+
+mnt=/mnt/external-HDD
+mapper=backup-data
+portFile=/run/3604/external-HDD.usbport # volatile on purpose: after a reboot the port is enumerated anew
+
+title="unmounts and closes the encrypted backup HDD, optionally powers it off"
+helpText="Idempotent: every step only runs if still needed. With --powerOff the disk is spun down
+and logically removed from USB; its USB port is saved to $portFile so that
+external-HDD-mounter.bsh can re-enable the port without replugging."
+
+source $(dirname "$0")/lib/lock.lib.bsh # for creating lock files
+source $(dirname "$0")/lib/messages.lib.bsh # creates functions inf, vrb, wrn, and err
+source $(dirname "$0")/lib/argParser.lib.bsh # must come after sourcing messages.lib.bsh
+
+argDefineBool "powerOff" "o" "spin down and power off the disk after unmounting"
+argParse "$@"
+
+[[ $EUID -eq 0 ]] || err "must run as root"
+lock
+
+# determine disk and its USB port BEFORE closing: the open mapper is the only link to the disk
+disk=""
+port=""
+if [[ -e /dev/mapper/$mapper ]]; then
+  disk=$(lsblk -lsno NAME,TYPE "/dev/mapper/$mapper" | awk '$2=="disk"{print $1}') \
+    || err "could not query device stack of $mapper"
+  [[ -n $disk ]] || err "could not determine disk under $mapper"
+  vrb "disk under $mapper: /dev/$disk"
+
+  # walk up sysfs from the block device to the USB device (the directory holding 'busnum')
+  d=$(readlink -f "/sys/block/$disk/device")
+  while [[ $d == /sys/devices/* && ! -e $d/busnum ]]; do d=${d%/*}; done
+  if [[ -e $d/port/disable ]]; then
+    port=$(readlink -f "$d/port")
+    vrb "USB port of /dev/$disk: $port"
+  else
+    wrn "USB port of /dev/$disk not found, power-on after --powerOff will need replugging"
+  fi
 fi
-sudo umount -q /mnt/external-HDD || true
-sudo cryptsetup luksClose -q backup-data || true
-if ! mountpoint -q /mnt/external-HDD ; then
-    echo "Unmount successful."
+
+# trim only if discards actually reach the disk (needs --allow-discards on luksOpen AND device/bridge support)
+if mountpoint -q "$mnt"; then
+  if (( $(lsblk -bdno DISC-MAX "/dev/mapper/$mapper") > 0 )); then
+    fstrim -v "$mnt" || wrn "fstrim on $mnt failed"
+  else
+    vrb "no discard support on $mapper, skipping fstrim"
+  fi
+  vrb "unmounting $mnt"
+  umount "$mnt" || err "umount $mnt failed (busy? check: fuser -vm $mnt)"
 else
-    echo "-x-x-x-x- ERROR unmount unsuccessful !!! -x-x-x-x-x-"
-    /scripts/pushover.bsh "unmounting of external HDD unsuccessfull"
-    exit 1
+  vrb "$mnt not mounted"
+fi
+
+if [[ -e /dev/mapper/$mapper ]]; then
+  vrb "closing $mapper"
+  cryptsetup close "$mapper" || err "cryptsetup close $mapper failed"
+else
+  vrb "$mapper not open"
+fi
+
+if [[ $powerOff -eq 1 ]]; then
+  if [[ -n $disk ]]; then
+    if [[ -n $port ]]; then
+      mkdir -p "${portFile%/*}"
+      echo "$port" > "$portFile"
+    fi
+    vrb "powering off /dev/$disk"
+    udisksctl power-off -b "/dev/$disk" || err "power-off of /dev/$disk failed"
+    inf "/dev/$disk unmounted, closed and powered off"
+  else
+    vrb "disk unknown (mapper was not open), nothing to power off"
+  fi
+else
+  inf "external HDD unmounted and closed"
 fi

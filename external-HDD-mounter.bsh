@@ -22,12 +22,34 @@ fi
 
 ### mount external-HDD
 source /etc/3604/backupDiskPartitions
-for p in "${partitions[@]}"; do
-	if [ -e /dev/disk/by-uuid/"$p" ]; then
-		partition=/dev/disk/by-uuid/"$p"
-		break
-	fi
-done
+portFile=/run/3604/external-HDD.usbport # written by external-HDD-unmounter.bsh --powerOff
+
+findPartition() {
+	local p
+	for p in "${partitions[@]}"; do
+		if [[ -e /dev/disk/by-uuid/$p ]]; then
+			echo "/dev/disk/by-uuid/$p"
+			return 0
+		fi
+	done
+	return 1
+}
+
+partition=$(findPartition) || partition=""
+if [[ -z $partition && -r $portFile ]]; then
+	port=$(<"$portFile")
+	vrb "no known disk present, re-enabling USB port $port (powered off by unmounter)"
+	echo 1 > "$port/disable" || err "could not disable USB port $port"
+	sleep 2
+	echo 0 > "$port/disable" || err "could not enable USB port $port"
+	udevadm settle --timeout=30 || true
+	for i in {1..30}; do # wait up to 30 s for the disk to enumerate
+		partition=$(findPartition) && break # on failure partition is empty
+		sleep 1
+	done
+	if [[ -n $partition ]]; then rm -f "$portFile"; fi
+fi
+[[ -n $partition ]] || err "no known backup disk found (UUIDs in /etc/3604/backupDiskPartitions)"
 vrb encrypted disk: "$partition"
 sudo cryptsetup luksOpen --allow-discards "$partition" backup-data --key-file /root/keyfiles/backupHDD/backup-HDD.key || true # open encrypted partition
 sudo mount /dev/mapper/backup-data /mnt/external-HDD || true # mount encrypted virtual file system

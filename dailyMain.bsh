@@ -41,7 +41,7 @@ docker start $containersDocker
 sudo /scripts/external-HDD-mounter.bsh
 sudo /scripts/external-HDD-mount-checker.bsh &
 sudo /scripts/backup-simple.bsh || wrn "local backup went wrong."
-sudo /scripts/external-HDD-unmounter.bsh || wrn "unmounting of local HDD went wrong"
+sudo /scripts/external-HDD-unmounter.bsh -o || wrn "unmounting of local HDD went wrong"
 
 inf "=== system maintenance ==="
 /scripts/backup-root-main.bsh
