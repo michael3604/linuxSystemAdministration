@@ -3,7 +3,13 @@ set -euo pipefail
 #set -x
 
 title="checks if emails have arrived"
-helpText="lorem ipsum salem norum."
+helpText='Warns for every email folder that has received no new email within
+  its threshold. Threshold precedence (highest first):
+    1. folder override   <email-account>/<folder>=<days|off>
+    2. account override  <email-account>=<days|off>
+    3. --defaultMinAge
+  "off" disables the check for that account or folder.
+  Overrides that match no existing account/folder are reported (typo guard).'
 
 source /etc/3604/defaults.conf
 source $(dirname "$0")/lib/lock.lib.bsh # for creating lock files
@@ -11,38 +17,80 @@ source $(dirname "$0")/lib/messages.lib.bsh # creates functions inf, vrb, wrn, a
 source $(dirname "$0")/lib/success.lib.bsh #creates the success function for writing success files for monitoring
 source $(dirname "$0")/lib/argParser.lib.bsh #parses defined arguments (see arg_define_* below). important: this must come after sourcing messages.lib.bsh
 
-CONFIG="/root/checkNewEmails.conf"
-
 argDefineValue   "baseDir" "b" "base directory" default="/tank/backup/email"
 argDefineValue   "pattern" "p" "file pattern" default='^[0-9]+\.[0-9]+_[0-9]+\..*,U=[0-9]+:[0-9]+,[A-Za-z]*$'
-argDefineValue   "defaultMinAge" "a" "default minimum age of file in days, if not overriden by config file in $CONFIG" default=14
+argDefineValue   "defaultMinAge" "a" "default minimum age of file in days, if not overridden by the config file" default=14
+argDefineValue   "config" "c" "config file with per-account and per-folder overrides" default="/root/checkNewEmails.conf" #default deliberately kept out of world readable /etc, because of email adresses are sensitive information
 
-# config file looks like this
-# #email-account=minimum-age-in-days
+# config file looks like this (whitespace around '=' and CRLF line endings are tolerated;
+# spaces in folder names need no quoting, but "…" or '…' around the key are accepted)
+# # email-account=minimum-age-in-days          -> account-wide threshold
+# # email-account/folder=minimum-age-in-days   -> folder threshold, overrides the account-wide one
+# # value "off" disables the check
 # foo@bar.com=3
+# foo@bar.com/Sent=30
+# foo@bar.com/Junk=off
+# foo@bar.com/Sent Messages=60
 # baz@foo.org=23
 
 argParse "$@" #parses the actual arguments according to the definitions above
 
 lock #creates a lock file, accepts parameter for different locks, i.e. lock stage1, would only lock stage1
 
-vrb Load per-account minimum-age overrides.
-declare -A minAgeOverrides=()
-if [[ -f "$CONFIG" ]]; then
-    vrb config file found
-    while IFS='=' read -r account days; do
-        [[ -z "$account" || "$account" == \#* ]] && continue
-        [[ "$days" =~ ^[0-9]+$ ]] || {
-            err "Invalid config entry: $account=$days" >&2
-        }
-        minAgeOverrides["$account"]="$days"
-    done < "$CONFIG"
+[[ "$defaultMinAge" =~ ^[0-9]+$ ]] || err "Invalid --defaultMinAge: $defaultMinAge"
+[[ -d "$baseDir" ]] || err "Base directory not found: $baseDir"
+
+trim() { # strips leading and trailing whitespace
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
+vrb Load per-account and per-folder minimum-age overrides.
+declare -A accountOverrides=() # key: email-account         value: days|off
+declare -A folderOverrides=()  # key: email-account/folder  value: days|off
+declare -A overrideUsed=()     # key: as above              value: 1 once matched against an existing directory
+
+if [[ -f "$config" ]]; then
+    vrb "config file found: $config"
+    lineNo=0
+    # "|| [[ -n $line ]]" also reads a last line without trailing newline
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        lineNo=$((lineNo + 1))
+        line=$(trim "${line%$'\r'}")
+        [[ -z "$line" || "$line" == \#* ]] && continue
+
+        [[ "$line" == *=* ]] || err "$config:$lineNo: missing '=': $line"
+        key=$(trim "${line%=*}")    # split at the LAST '=' -> folder names may contain '='
+        days=$(trim "${line##*=}")
+        # optional matching quotes around the key ("…" or '…'); not required for spaces
+        if [[ "$key" =~ ^\"(.*)\"$ || "$key" =~ ^\'(.*)\'$ ]]; then
+            key=${BASH_REMATCH[1]}
+        fi
+
+        [[ "$days" =~ ^([0-9]+|off)$ ]] || err "$config:$lineNo: invalid value '$days' (expected days or 'off')"
+
+        if [[ "$key" == */* ]]; then
+            # account names cannot contain '/', so the first '/' separates account and folder
+            account=${key%%/*}
+            folder=${key#*/}
+            [[ -n "$account" && -n "$folder" && "$folder" != */* ]] \
+                || err "$config:$lineNo: invalid key '$key' (expected email-account/folder, one level only)"
+            [[ -z "${folderOverrides[$key]+x}" ]] || err "$config:$lineNo: duplicate entry for '$key'"
+            folderOverrides["$key"]="$days"
+        else
+            [[ -n "$key" ]] || err "$config:$lineNo: empty account name"
+            [[ -z "${accountOverrides[$key]+x}" ]] || err "$config:$lineNo: duplicate entry for '$key'"
+            accountOverrides["$key"]="$days"
+        fi
+    done < "$config"
+    vrb "${#accountOverrides[@]} account and ${#folderOverrides[@]} folder overrides loaded"
 else
-    wrn "No config file found; using default age of $defaultMinAge days."
+    wrn "No config file found at $config; using default age of $defaultMinAge days."
 fi
 
 now=$(date +%s)
-found=0
 
 # Iterate over user accounts.
 while IFS= read -r -d '' userDir; do
@@ -52,14 +100,38 @@ while IFS= read -r -d '' userDir; do
     while IFS= read -r -d '' emailDir; do
         emailAccount=${emailDir##*/}
 
-        # Apply account-specific minimum age, or use the default.
-        accountMinAge=${minAgeOverrides["$emailAccount"]:-$defaultMinAge}
-        cutoff=$((now - accountMinAge * 86400))
+        # Account-wide threshold: account override, or the default.
+        if [[ -n "${accountOverrides[$emailAccount]+x}" ]]; then
+            accountMinAge=${accountOverrides[$emailAccount]}
+            accountSource="account override"
+            overrideUsed["$emailAccount"]=1
+        else
+            accountMinAge=$defaultMinAge
+            accountSource="default"
+        fi
 
         # Iterate over email folders.
         while IFS= read -r -d '' folderDir; do
             emailFolder=${folderDir##*/}
-            inf "Checking $userAccount, $emailAccount, $emailFolder"
+            folderKey="$emailAccount/$emailFolder"
+
+            # Folder threshold: folder override, or the account-wide threshold.
+            if [[ -n "${folderOverrides[$folderKey]+x}" ]]; then
+                minAge=${folderOverrides[$folderKey]}
+                minAgeSource="folder override"
+                overrideUsed["$folderKey"]=1
+            else
+                minAge=$accountMinAge
+                minAgeSource=$accountSource
+            fi
+
+            if [[ "$minAge" == off ]]; then
+                inf "Skipping $userAccount, $emailAccount, $emailFolder (disabled by $minAgeSource)"
+                continue
+            fi
+
+            inf "Checking $userAccount, $emailAccount, $emailFolder (threshold: $minAge days, $minAgeSource)"
+            cutoff=$((now - 10#$minAge * 86400)) # 10# -> leading zeros are not read as octal
 
             recentFound=0
 
@@ -78,7 +150,7 @@ while IFS= read -r -d '' userDir; do
             )
 
             if (( recentFound == 0 )); then
-                wrn "No recent emails found for $emailAccount of $userAccount in folder $emailFolder (threshold: $accountMinAge days)"
+                wrn "No recent emails found for $emailAccount of $userAccount in folder $emailFolder (threshold: $minAge days, $minAgeSource)"
             fi
 
         done < <(find "$emailDir" -mindepth 1 -maxdepth 1 -type d -print0)
@@ -86,6 +158,12 @@ while IFS= read -r -d '' userDir; do
     done < <(find "$userDir" -mindepth 1 -maxdepth 1 -type d -print0)
 
 done < <(find "$baseDir" -mindepth 1 -maxdepth 1 -type d -print0)
+
+# Overrides that never matched an existing directory are most likely typos:
+# the affected folder silently falls back to a different threshold.
+for key in "${!accountOverrides[@]}" "${!folderOverrides[@]}"; do
+    [[ -n "${overrideUsed[$key]+x}" ]] || wrn "Config entry '$key' in $config matches no existing account/folder under $baseDir"
+done
 
 success #writes the successfile
 #success test #writes a sucessfile with the suffix test
