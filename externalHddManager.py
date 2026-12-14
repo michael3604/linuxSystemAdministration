@@ -99,8 +99,9 @@ technical documentation:
       - free space (unallocated + unused inside data chunks) below <fullWarnPercent> % -> warning, at most once a day.
       - no backup disk seen for <maxDaysWithoutDisk> days -> warning, once per night.
     operation
-      - python 3.13 standard library, root only; systemd unit written by --install from this script's own path
-        (Restart=always, KillMode=mixed). SIGTERM: stop maintenance, power off unless held. An unclean exit is reported
+      - python 3.13 standard library, root only; systemd unit written by --install with this script's path as called
+        (symlinks kept: install via /scripts/... and the service follows every new deployment behind /scripts)
+        Restart=always, KillMode=mixed. SIGTERM: stop maintenance, power off unless held. An unclean exit is reported
         at the next start.
       - messages via lib/messages.py (format of lib/messages.lib.bsh, pushover when not on a terminal); a repeated
         failure is reported once until it recovers; failed mount/unmount is retried every <retryDelay> s.
@@ -1314,7 +1315,7 @@ class Daemon:
             if not mounted and self.try_mount() != Disk.OK:
                 return
             self.set_state("mounted", served=holders)
-            if slf.disk.uuid and self.sys.time() - self.health.last_time(self.disk.uuid) > self.cfg.smartMaxAgeHours * 3600:
+            if self.disk.uuid and self.sys.time() - self.health.last_time(self.disk.uuid) > self.cfg.smartMaxAgeHours * 3600:
                 self.health.snapshot("daily")
             return
 
@@ -1661,9 +1662,11 @@ REQUIRED_TOOLS = {"cryptsetup": "cryptsetup", "btrfs": "btrfs-progs", "smartctl"
 
 
 def unit_text(config_path):
-    cmd = [os.path.realpath(__file__), "--daemon"]
+    # the path as called, symlinks NOT resolved: a unit for /scripts/externalHddManager.py follows /scripts to every new
+    # deployment, while a resolved path would pin the service to the deployment directory of the --install run
+    cmd = [os.path.abspath(__file__), "--daemon"]
     if os.path.realpath(config_path) != os.path.realpath(DEFAULT_CONFIG_FILE):
-        cmd += ["--config", os.path.realpath(config_path)]
+        cmd += ["--config", os.path.abspath(config_path)]
     return UNIT_TEXT.format(exec_start=shlex.join(cmd))
 
 
