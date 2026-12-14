@@ -1032,7 +1032,7 @@ class Channel:
         self.req_dir = cfg.run / "requests"
         self.cmd_dir = cfg.run / "commands"
         self.manual_file = cfg.run / "manual"
-       self.state_file = cfg.run / "state.json"
+        self.state_file = cfg.run / "state.json"
 
     def setup(self):
         for d in (self.req_dir, self.cmd_dir):
