@@ -454,6 +454,25 @@ class Disk:
             return "/" + str(port.resolve().relative_to(self.sys.root.resolve()))
         return None
 
+    def usb_bridge(self, disk):
+        '''(vendor id, product id, driver) of the USB bridge in front of the disk, e.g. ("0bc2", "231a", "uas"), or None'''
+        try:
+            d = self.sys.p(f"/sys/block/{disk}/device").resolve(strict=True)
+        except OSError:
+            return None
+        sys_root = self.sys.p("/sys/devices").resolve()
+        child = None
+        while sys_root in d.parents and not (d / "busnum").exists():
+            d, child = d.parent, d
+        try:
+            vid, pid = (d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip()
+        except OSError:
+            return None
+        driver = ""
+        if child is not None and (child / "driver").exists():
+            driver = (child / "driver").resolve().name
+        return vid, pid, driver
+
     def discard_supported(self):
         r = self.sys.run(["lsblk", "-bdno", "DISC-MAX", f"/dev/mapper/{self.cfg.mapper}"])
         try:
@@ -641,7 +660,15 @@ class Health:
             if passed is not None:
                 summary["smart.health"] = 0 if passed else 1
         if not any(k.startswith("smart.") for k in summary):
-            self.note.warn_once(f"nosmart-{uuid}", f"no SMART data from /dev/{disk} (USB bridge? check smartDevType)")
+            bridge = self.disk.usb_bridge(disk)
+            if bridge and bridge[2] == "uas":  # the kernel blocks ATA pass-through (SMART) for many UAS bridges
+                vid, pid, _ = bridge
+                hint = (f"UAS bridge {vid}:{pid} blocks ATA pass-through - add {vid}:{pid}:u to 'options usb-storage quirks=...' "
+                        f"in /etc/modprobe.d/disable-uas.conf (comma separated, one entry per enclosure), "
+                        f"update-initramfs -u, then --unmount and --smart")
+            else:
+                hint = f"USB bridge {':'.join(bridge[:2]) if bridge else '?'} - check smartDevType (sat, sat,12, usbjmicron ...)"
+            self.note.warn_once(f"nosmart-{uuid}", f"no SMART data from /dev/{disk}: {hint}")
 
         stats = subprocess.CompletedProcess([], 0, "", "")
         usage = None
@@ -1298,7 +1325,7 @@ class Daemon:
             running = self.running_task()
             if running is None:
                 for name in self.work(auto, key, t):
-                   if name in self.tasks:
+                    if name in self.tasks:
                         task = self.tasks[name]
                         task.forced = name in self.forced
                         task.start()
