@@ -88,22 +88,6 @@ sudo rsync -av --delete /tank/backup/email/     /mnt/external-HDD/data/email
 sudo rm -rf /mnt/external-HDD/google || true
 sudo rsync -av --delete /tank/backup/calendars/ /mnt/external-HDD/data/calendars
 
-# scrub if required
-# move scrub/unmount until after OS upgrade.
-if ! [[ $(sudo find /mnt/external-HDD -maxdepth 1 -type f -name "scrubbed" -mtime -180) ]] ; then
-    inf "starting to scrub. This may take some time."
-    sudo btrfs scrub start -B /mnt/external-HDD || wrn "btrfs Errors found on external-HDD"
-    inf "scrub result:"
-    sudo btrfs scrub status /mnt/external-HDD
-    if ! sudo btrfs scrub status /mnt/external-HDD | grep "no errors found" > /dev/null ; then
-	wrn "!btrfs error found in external HDD!"
-    else
-	touch /mnt/external-HDD/scrubbed
-    fi
-else
-   inf "no scrub of backup disk required"
-fi
-
 ### check free space (again)
 available_space=$(( $(df --output=avail /mnt/external-HDD | tail -n 1) / 1000000)) # in GB
 if [ "$available_space" -ge "$required_space" ]; then
