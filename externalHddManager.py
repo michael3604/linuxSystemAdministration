@@ -90,6 +90,9 @@ technical documentation:
       - stored on the host and on the disk, thinned every night by the time in the file name: all snapshots for
         <keepAllDays> days, then the last of each day up to <keepDailyDays> days, then the last of each month up to
         <keepMonthlyDays> days. Scrub error logs are kept <keepMonthlyDays> days, never thinned.
+      - a UAS USB bridge that rejects SMART (ATA pass-through) is switched to usb-storage before the disk is opened:
+        runtime quirk vid:pid:u in /sys/module/usb_storage/parameters/quirks plus a clean power cycle, once per
+        enclosure and daemon run (the quirk is lost at reboot and set again at the next mount).
       - compared to the previous snapshot of the same disk (host history, else the one on the disk): increase of a SMART
         raw value in <smartWatch> (192 = power lost while spinning) or of a btrfs error counter, or failed SMART
         health -> warning.
@@ -408,6 +411,7 @@ class Disk:
         self.uuid = None          # LUKS UUID of the mounted (or last mounted) disk
         self.error = ""
         self.port_file = cfg.run / "usbPort"
+        self.uas_tried = set()    # "vid:pid" already switched to usb-storage in this daemon run
 
     # ---- inspection ----
     def present_uuid(self):
@@ -473,6 +477,41 @@ class Disk:
             driver = (child / "driver").resolve().name
         return vid, pid, driver
 
+    def _smart_via_usb_storage(self, uuid):
+        '''Many UAS bridges reject ATA pass-through, so SMART fails. Before the disk is opened, switch such a bridge to
+        usb-storage (runtime quirk vid:pid:u, lost at reboot) and re-enumerate it with a clean power cycle.
+        Returns the UUID if the disk came back, None if nothing was done or it did not come back.'''
+        r = self.sys.run(["lsblk", "-no", "PKNAME", f"/dev/disk/by-uuid/{uuid}"])
+        disk = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
+        bridge = self.usb_bridge(disk) if disk else None
+        if not bridge or bridge[2] != "uas" or f"{bridge[0]}:{bridge[1]}" in self.uas_tried:
+            return None
+        probe = self.sys.run(["smartctl", "-i", "-d", self.cfg.smartDevType, f"/dev/{disk}"])
+        if probe.returncode & 2 == 0 and "Identity failed" not in probe.stdout:
+            return None  # SMART works over UAS
+        vid, pid = bridge[0], bridge[1]
+        self.uas_tried.add(f"{vid}:{pid}")
+        port = self.usb_port(disk)
+        if not port:
+            return None
+        quirks_file = "/sys/module/usb_storage/parameters/quirks"
+        try:
+            current = [q for q in self.sys.p(quirks_file).read_text().strip().split(",") if q]
+        except OSError:
+            current = []
+        entry = f"{vid}:{pid}:u"
+        if entry not in current:
+            try:
+                self.sys.write_sys(quirks_file, ",".join(current + [entry]))
+            except OSError as e:
+                wrn(f"could not set usb-storage quirk {entry}: {e}")
+                return None
+        inf(f"USB bridge {vid}:{pid} rejects SMART under UAS - switching it to usb-storage (re-enumerating /dev/{disk})")
+        self.sys.run(["udisksctl", "power-off", "-b", f"/dev/{disk}"])  # clean stop before the port goes down
+        write_atomic(self.port_file, port + "\n")
+        self._power_on_port()
+        return self.present_uuid()
+
     def discard_supported(self):
         r = self.sys.run(["lsblk", "-bdno", "DISC-MAX", f"/dev/mapper/{self.cfg.mapper}"])
         try:
@@ -512,6 +551,7 @@ class Disk:
             self.error = "no known backup disk present"
             return self.NODISK
         if not self.is_open():
+            uuid = self._smart_via_usb_storage(uuid) or uuid
             r = self.sys.run(["cryptsetup", "open", "--allow-discards", "--key-file", self.cfg.keyFile,
                               f"/dev/disk/by-uuid/{uuid}", self.cfg.mapper])
             if r.returncode:
@@ -661,11 +701,10 @@ class Health:
                 summary["smart.health"] = 0 if passed else 1
         if not any(k.startswith("smart.") for k in summary):
             bridge = self.disk.usb_bridge(disk)
-            if bridge and bridge[2] == "uas":  # the kernel blocks ATA pass-through (SMART) for many UAS bridges
+            if bridge and bridge[2] == "uas":  # automatic switch to usb-storage at mount did not happen or did not help
                 vid, pid, _ = bridge
-                hint = (f"UAS bridge {vid}:{pid} blocks ATA pass-through - add {vid}:{pid}:u to 'options usb-storage quirks=...' "
-                        f"in /etc/modprobe.d/disable-uas.conf (comma separated, one entry per enclosure), "
-                        f"update-initramfs -u, then --unmount and --smart")
+                hint = (f"UAS bridge {vid}:{pid} blocks ATA pass-through and is still on UAS - the automatic switch to "
+                        f"usb-storage happens at the next mount; if it persists: --unmount, then --smart")
             else:
                 hint = f"USB bridge {':'.join(bridge[:2]) if bridge else '?'} - check smartDevType (sat, sat,12, usbjmicron ...)"
             self.note.warn_once(f"nosmart-{uuid}", f"no SMART data from /dev/{disk}: {hint}")
@@ -993,7 +1032,7 @@ class Channel:
         self.req_dir = cfg.run / "requests"
         self.cmd_dir = cfg.run / "commands"
         self.manual_file = cfg.run / "manual"
-        self.state_file = cfg.run / "state.json"
+       self.state_file = cfg.run / "state.json"
 
     def setup(self):
         for d in (self.req_dir, self.cmd_dir):
@@ -1275,7 +1314,7 @@ class Daemon:
             if not mounted and self.try_mount() != Disk.OK:
                 return
             self.set_state("mounted", served=holders)
-            if self.disk.uuid and self.sys.time() - self.health.last_time(self.disk.uuid) > self.cfg.smartMaxAgeHours * 3600:
+            if slf.disk.uuid and self.sys.time() - self.health.last_time(self.disk.uuid) > self.cfg.smartMaxAgeHours * 3600:
                 self.health.snapshot("daily")
             return
 
