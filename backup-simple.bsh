@@ -8,6 +8,7 @@ source $(dirname "$0")/lib/success.lib.bsh
 
 lock
 
+inf "requesting and waiting for mounting of external disk"
 /scripts/externalHddManager.py --request
 
 if ! mountpoint /mnt/external-HDD/ ; then
