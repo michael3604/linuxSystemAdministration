@@ -8,6 +8,8 @@ source $(dirname "$0")/lib/success.lib.bsh
 
 lock
 
+/scripts/externalHddManager.py --request
+
 if ! mountpoint /mnt/external-HDD/ ; then
     err "/mnt/external-HDD is not a mountpoint. please check if external disk is attached."
 fi
@@ -98,4 +100,7 @@ fi
 
 ### checking if touched-daily has arrived
 [[ ! -z `sudo find /mnt/external-HDD/data/nextcloudData/$source_basename -maxdepth 1 -mindepth 1 -name "touchedDaily" -mtime -0.8` ]] || wrn "Alarm! Backups 'touched-daily' is not up to date!"
+
+/scripts/externalHddManager.py --release
+
 success

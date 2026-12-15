@@ -82,6 +82,8 @@ technical documentation:
         lastScrub is deleted; no automatic re-scrub. The old marker <mountPoint>/scrubbed counts as last scrub.
       - window end: automatic maintenance is cancelled; a disk still mounted causes a warning naming the holders, a
         --mount an additional one stating since when.
+      - a failed unmount (busy) warns once and is retried every <retryDelay> s; when it finally succeeds, a second
+        warning says the disk is now safe to remove.
     health
       - snapshot = smartctl -j -x -d <smartDevType>, btrfs device stats and space, at every mount and unmount and at least
         every <smartMaxAgeHours> h while mounted. Space and btrfs figures only while mounted (else btrfs would report
@@ -600,7 +602,10 @@ class Disk:
                 if clean:
                     write_kv(marker, host=self.sys.hostname(), since=iso(self.sys.time()))
                 users = self.sys.run(["fuser", "-vm", str(self.cfg.mnt)])
-                self.error = f"umount {self.cfg.mnt} failed ({r.stderr.strip()}), used by: {users.stderr.strip()[:300]}"
+                procs = [f"{cmd} (pid {pid})" for pid, cmd in
+                         re.findall(r"^\s*(?:\S+:)?\s*\S+\s+(\d+)\s+\S+\s+(\S+)\s*$", users.stderr + users.stdout, re.M)]
+                self.error = (f"umount {self.cfg.mnt} failed ({r.stderr.strip()}), used without --request by: "
+                              f"{', '.join(procs) if procs else users.stderr.strip()[:300]}")
                 return False
         if self.is_open():
             r = self.sys.run(["cryptsetup", "close", self.cfg.mapper])
@@ -1104,7 +1109,7 @@ class Channel:
                 return kv.get("ok") == "1", kv.get("message", "")
             self.sys.sleep(1)
         (self.cmd_dir / f"{cid}.cmd").unlink(missing_ok=True)
-        return False, f"no answer from the daemon within {timeout}s"
+        return False, f"no answer from the daemonwithin {timeout}s"
 
 
 # ============================================================
@@ -1131,6 +1136,8 @@ class Daemon:
         self.next_mount_try = 0.0
         self.next_unmount_try = 0.0
         self.unmount_snapped = False
+        self.unmount_failed_since = None   # time of the first failed attempt of the current unmount, else None
+        self.unmount_failures = 0
         self.pending_unmount = []
         self.prev_holders = []
         self.held_warned = None      # night key in which "window started while held" was reported
@@ -1213,10 +1220,18 @@ class Daemon:
         if self.disk.is_mounted() and not self.unmount_snapped:
             self.health.snapshot("unmount")
             self.unmount_snapped = True
+        uuid = self.disk.uuid
         if self.disk.unmount(power_off=True):
             self.note.clear("unmount")
             self.next_unmount_try = 0
+            if self.unmount_failures:  # the warning about the failure was sent: tell when it is over
+                wrn(f"backup disk {uuid} is now unmounted and powered off - safe to remove "
+                    f"(after {self.unmount_failures} failed attempt(s) since {iso(self.unmount_failed_since)})")
+            self.unmount_failures, self.unmount_failed_since = 0, None
             return True
+        self.unmount_failures += 1
+        if self.unmount_failed_since is None:
+            self.unmount_failed_since = self.sys.time()
         self.next_unmount_try = self.sys.time() + self.cfg.retryDelay
         self.note.warn_once("unmount", f"unmounting backup disk failed: {self.disk.error} (retry every {self.cfg.retryDelay}s)")
         return False
@@ -1239,6 +1254,7 @@ class Daemon:
             if not self.disk.is_mounted() and not self.disk.is_open():
                 self.chan.answer(cmd, True, "backup disk is not mounted")
             else:
+                self.next_unmount_try = 0  # asked explicitly: try now, not after the retry delay
                 self.pending_unmount.append(cmd)
         elif op in ("smart", "trim", "balance", "scrub", "fullMaintenance"):
             if not (self.disk.is_mounted() or self.disk.is_open() or self.disk.present_uuid() or self.disk.port_file.exists()):
@@ -1265,6 +1281,7 @@ class Daemon:
                     self.due[task.name] = task.due()
 
         if self.disk.vanished():
+            self.unmount_failures, self.unmount_failed_since = 0, None  # removed anyway: nothing to report as safe
             for task in self.tasks.values():
                 if task.proc is not None:
                     task.proc.kill()
@@ -1319,13 +1336,15 @@ class Daemon:
                 self.health.snapshot("daily")
             return
 
-        # 2) --unmount: maintenance was stopped, turn off
+        # 2) --unmount: maintenance was stopped, turn off - and always answer, also when it fails
         if self.pending_unmount:
-            if self.try_unmount():
+            ok = self.try_unmount()
+            if ok or self.disk.error:
                 for cmd in self.pending_unmount:
-                    self.chan.answer(cmd, True, "backup disk unmounted and powered off - safe to remove")
+                    self.chan.answer(cmd, ok, "backup disk unmounted and powered off - safe to remove" if ok else
+                                     f"NOT unmounted: {self.disk.error} - retrying every {self.cfg.retryDelay}s")
                 self.pending_unmount = []
-                self.set_state("idle")
+                self.set_state("idle" if ok else "error", message="" if ok else self.disk.error)
             return
 
         # 3) maintenance: forced operations, nightly check, automatic tasks inside the window
