@@ -61,8 +61,8 @@ technical documentation:
       - holders (requests and --mount) pause maintenance: scrub and balance are cancelled (resumable), a trim is awaited.
         Maintenance continues when nothing holds the disk any more. --request refuses an interactive shell as caller
         (it would hold the disk until logout); people use --hold or --mount. A request held longer than
-        <requestMaxHours> h causes a warning (once per request); a window that starts while the disk is held causes a
-        warning (once per night).
+        <requestMaxHours> h causes a warning (once per request); if the disk is already held when the window starts, a
+        warning (once per night). A request during the window, like the nightly backup, is normal and quiet.
       - forced operations run regardless of interval and window, are paused by holders like automatic maintenance, and
         return once the daemon accepted them.
       - removed while mounted: warning and clean-up (lazy umount, close LUKS). <diskMetaDir>/mounted exists from mount to
@@ -237,7 +237,7 @@ class Config:
                     values[key] = value
                 elif kind == "int":
                     values[key] = int(value)
-                elif kind == "strlist":
+               elif kind == "strlist":
                     values[key] = value.split()
                 elif kind == "intlist":
                     values[key] = [int(v) for v in value.split()]
@@ -627,7 +627,7 @@ class Disk:
         return True
 
     def vanished(self):
-        '''True if LUKS is open but the underlying disk is gone (removed without unmounting)'''
+        '''Tue if LUKS is open but the underlying disk is gone (removed without unmounting)'''
         return self.is_open() and self.uuid is not None and not self.sys.p(f"/dev/disk/by-uuid/{self.uuid}").exists()
 
     def cleanup_vanished(self):
@@ -1109,7 +1109,7 @@ class Channel:
                 return kv.get("ok") == "1", kv.get("message", "")
             self.sys.sleep(1)
         (self.cmd_dir / f"{cid}.cmd").unlink(missing_ok=True)
-        return False, f"no answer from the daemonwithin {timeout}s"
+        return False, f"no answer from the daemon within {timeout}s"
 
 
 # ============================================================
@@ -1300,6 +1300,7 @@ class Daemon:
             wrn(f"maintenance window ended, backup disk still mounted ({', '.join(reasons)}) - not removable")
             if manual:
                 wrn(f"backup disk is manually mounted since {manual.get('since', '?')} by {manual.get('by', '?')} - end it with --unmount")
+        window_starts = window and self.was_window is False  # not at daemon start (None): a restart is no window start
         self.was_window = window
 
         for cmd in self.chan.take_commands():
@@ -1322,7 +1323,7 @@ class Daemon:
                                     "see --status, end it with --release or by ending that process")
         for gone in [k for k in self.note.active if k.startswith("oldrequest-") and k[11:] not in requests]:
             self.note.clear(gone)
-        if holders and window and self.suppressed != key and self.held_warned != key:
+        if holders and window_starts and self.suppressed != key and self.held_warned != key:
             self.held_warned = key
             wrn(f"maintenance window started but the backup disk is held by {', '.join(holders)} - maintenance waits")
 
