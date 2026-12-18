@@ -237,7 +237,7 @@ class Config:
                     values[key] = value
                 elif kind == "int":
                     values[key] = int(value)
-               elif kind == "strlist":
+                elif kind == "strlist":
                     values[key] = value.split()
                 elif kind == "intlist":
                     values[key] = [int(v) for v in value.split()]
@@ -627,7 +627,7 @@ class Disk:
         return True
 
     def vanished(self):
-        '''Tue if LUKS is open but the underlying disk is gone (removed without unmounting)'''
+        '''True if LUKS is open but the underlying disk is gone (removed without unmounting)'''
         return self.is_open() and self.uuid is not None and not self.sys.p(f"/dev/disk/by-uuid/{self.uuid}").exists()
 
     def cleanup_vanished(self):
