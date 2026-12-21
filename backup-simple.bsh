@@ -8,7 +8,7 @@ source $(dirname "$0")/lib/success.lib.bsh
 
 lock
 
-keepYears=2 # for small disks: media of the current year plus this many years before it
+keepYears=1 # for small disks: media of the current year plus this many years before it
 targetMedia=/mnt/external-HDD/data/mediaPool
 
 inf "requesting and waiting for mounting of external disk"
@@ -96,7 +96,7 @@ else
 
     for (( year = firstYear; year <= thisYear; year++ )); do
         if [[ -d "$source/media/$year" ]]; then
-            sudo rsync -av --delete --mkpath "$source/media/$year/" "$target/media/$year"
+            sudo rsync -av --delete --mkpath "$source/media/$year/" "$targetMedia/media/$year"
         else
             wrn "$source/media/$year does not exist" # may cause a few warnings in January, but only for a few days
         fi
