@@ -17,13 +17,12 @@ library of sendManJson.py and sendManFolder.py: sends messages through the signa
     https://github.com/AsamK/signal-cli/blob/master/man/signal-cli-jsonrpc.5.adoc).
   - confirmed: the service has answered without an error, so the Signal server has accepted the message. This does not mean
     that every phone has received it.
-  - needs exiftool (libimage-exiftool-perl) and Pillow (python3-pil)
+  - needs exiftool (libimage-exiftool-perl), Pillow (python3-pil) and ffmpeg
 '''
 
 import configparser
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -31,12 +30,24 @@ import tempfile
 
 # the messages library is shared by all scripts of the repository: ../lib, seen from the folder of this script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-from messages import inf, vrb  # noqa: E402
+from messages import inf, vrb, wrn  # noqa: E402
 
 IMAGES = (".jpg", ".jpeg", ".png")
 VIDEOS = (".mp4", ".mov", ".m4v")
 WORK_FOLDER = "/var/lib/sendMan"  # for the copies that are sent. Not /tmp, because services often have a private /tmp
-MAX_PIXELS = 2048  # longer side of the reduced pictures
+
+# size and quality of the copies that are sent
+MAX_PIXELS = 1280  # longer side of the reduced pictures
+JPEG_QUALITY = 70  # up to 95, larger is better
+MAX_VIDEO_SECONDS = 30  # longer videos are cut off after this time. 0 = never
+MAX_VIDEO_PIXELS = 1280  # longer side of the reduced videos
+VIDEO_CRF = 24  # quality, smaller is better. 6 less doubles the size, unless MAX_VIDEO_KILOBITS limits it
+MAX_VIDEO_KILOBITS = 1800  # data rate per second, with sound about 14 MB per minute at most
+MIN_VIDEO_KILOBITS = 400  # with less, the video would look too bad
+AUDIO_KILOBITS = 80
+MAX_VIDEO_MB = 50  # longer videos get a lower data rate, so that they still fit
+
+VIDEO_TIMEOUT_SECONDS = 3600  # for reducing one video
 TIMEOUT_SECONDS = 900  # for one message. Uploading videos can take long
 
 
@@ -91,19 +102,51 @@ def read_captions(paths):
     return captions
 
 
+def reduce_picture(source, target):
+    from PIL import Image, ImageOps  # imported here, so that --dryRun works without Pillow
+    with Image.open(source) as image:
+        profile = image.info.get("icc_profile")  # colour profile, otherwise some pictures would look pale
+        image = ImageOps.exif_transpose(image)  # turn upright, because the orientation is lost with the metadata
+        image.thumbnail((MAX_PIXELS, MAX_PIXELS))  # only makes it smaller, never larger
+        image = image.convert("RGB")
+        image.info.clear()  # comments and the like, so that they are not written to the copy
+        image.save(target, "JPEG", quality=JPEG_QUALITY, icc_profile=profile)
+
+
+def reduce_video(source, target):
+    # length in seconds, for the highest data rate at which the copy still fits into MAX_VIDEO_MB
+    probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f"file:{source}"]
+    seconds = float(subprocess.run(probe, capture_output=True, encoding="utf-8", check=True).stdout)
+    if MAX_VIDEO_SECONDS:
+        seconds = min(seconds, MAX_VIDEO_SECONDS)
+    kilobits = min(MAX_VIDEO_KILOBITS, int(MAX_VIDEO_MB * 8000 / max(seconds, 1)) - AUDIO_KILOBITS)
+    if kilobits < MIN_VIDEO_KILOBITS:
+        raise ValueError(f"video is too long, {seconds / 60:.0f} minutes")
+    # no side longer than MAX_VIDEO_PIXELS, never larger than the original, even numbers because H.264 needs them
+    size = (f"scale='min({MAX_VIDEO_PIXELS},iw)':'min({MAX_VIDEO_PIXELS},ih)'"
+            ":force_original_aspect_ratio=decrease:force_divisible_by=2")
+    command = ["nice", "-n", "19",  # the server has more important things to do
+               "ffmpeg", "-nostdin", "-v", "error",
+               "-t", str(seconds), "-i", f"file:{source}",  # -t = read only this many seconds
+               "-map", "0:v:0", "-map", "0:a:0?",  # only the first picture and sound track. ? = sound may be missing
+               "-map_metadata", "-1", "-map_chapters", "-1",  # no metadata, e.g. location, date and camera
+               "-vf", size, "-fpsmax", "30", "-pix_fmt", "yuv420p",  # pix_fmt: the colour format that all phones can play
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", str(VIDEO_CRF),
+               "-maxrate", f"{kilobits}k", "-bufsize", f"{2 * kilobits}k",
+               "-c:a", "aac", "-b:a", f"{AUDIO_KILOBITS}k", "-ac", "2",
+               "-movflags", "+faststart",  # the video starts to play before it is loaded completely
+               f"file:{target}"]
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=VIDEO_TIMEOUT_SECONDS)
+    if result.returncode != 0:
+        raise ValueError(f"ffmpeg: {result.stderr.strip()[-300:]}")
+
+
 def prepare(source, target):
-    '''reduced copy of a picture without metadata, or an unchanged copy of a video'''
+    '''reduced copy of a picture or video, without metadata'''
     if source.lower().endswith(VIDEOS):
-        shutil.copyfile(source, target)
+        reduce_video(source, target)
     else:
-        from PIL import Image, ImageOps  # imported here, so that --dryRun works without Pillow
-        with Image.open(source) as image:
-            profile = image.info.get("icc_profile")  # colour profile, otherwise some pictures would look pale
-            image = ImageOps.exif_transpose(image)  # turn upright, because the orientation is lost with the metadata
-            image.thumbnail((MAX_PIXELS, MAX_PIXELS))  # only makes it smaller, never larger
-            image = image.convert("RGB")
-            image.info.clear()  # comments and the like, so that they are not written to the copy
-            image.save(target, "JPEG", quality=85, icc_profile=profile)
+        reduce_picture(source, target)
     os.chmod(target, 0o644)  # the signal-cli service runs as another user
 
 
@@ -142,15 +185,19 @@ def send(args, group_id, text, files=()):
     # The copies are deleted at the end of "with", and that is after the confirmation or an error
     with tempfile.TemporaryDirectory(dir=WORK_FOLDER) as folder:
         os.chmod(folder, 0o755)  # default is 0o700, but the service has to read the copies
-        copies = []
+        copies, unreadable = [], []
         for number, source in enumerate(files, start=1):
-            extension = os.path.splitext(source)[1].lower() if source.lower().endswith(VIDEOS) else ".jpg"
+            extension = ".mp4" if source.lower().endswith(VIDEOS) else ".jpg"
             copy = os.path.join(folder, f"{number}{extension}")  # neutral names, the original name is not sent
             try:
                 prepare(source, copy)
-            except Exception as e:  # a damaged picture can cause many kinds of errors
-                raise SendError(f"cannot read {source}: {type(e).__name__}: {e}") from None
-            copies.append(copy)
+                copies.append(copy)
+            except Exception as e:  # a damaged file can cause many kinds of errors
+                unreadable.append(f"cannot read {source}: {type(e).__name__}: {e}")
+        if unreadable and not copies:
+            raise SendError(unreadable[0])
+        if unreadable:  # one damaged file must not stop the others
+            wrn(f"{len(unreadable)} of {len(files)} files left out: {unreadable[0]}")
         params = {"groupId": group_id, "message": text}
         if copies:
             params["attachments"] = copies

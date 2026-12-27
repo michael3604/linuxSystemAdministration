@@ -25,7 +25,7 @@ import time
 from collections import defaultdict
 
 # signalSender.py is in the same folder, python always searches there. It also makes ../lib known, so it has to come first
-from signalSender import SendError, add_common_arguments, send
+from signalSender import SendError, add_common_arguments, call_service, send
 from messages import inf, vrb, wrn, set_verbose
 
 
@@ -50,6 +50,7 @@ technical documentation:
       julia, 2018, 2020   from 2018 to 2020
       !                   the usual selection of the group once more, like sendManAutoSend.bsh
       ?                   help
+      Each request is acknowledged at once with the reaction {ACKNOWLEDGE}, because pictures can take a while.
     ignored
       - messages without text, and pictures with a text, because somebody just shows them to the others
       - messages that are older than {MAX_AGE_SECONDS // 60} minutes, e.g. after a longer interruption
@@ -63,6 +64,7 @@ example, shows requests without answering them:
     return parser.parse_args()
 
 
+ACKNOWLEDGE = "\N{THUMBS UP SIGN}"
 RECONNECT_SECONDS = 10
 MAX_AGE_SECONDS = 600
 MAX_PER_HOUR = 10
@@ -120,7 +122,18 @@ def send_memories(group, options):
     return FAILED if sent.returncode != 0 else None  # sendManJson.py has already reported the error by itself
 
 
-def handle_request(group, group_id, text):
+def acknowledge(group_id, author, timestamp):
+    '''reacts to a message with an emoji. The message is identified by its author and its time stamp'''
+    if args.dryRun:
+        return
+    try:
+        call_service(args.socket, "sendReaction",
+                     {"groupId": group_id, "emoji": ACKNOWLEDGE, "targetAuthor": author, "targetTimestamp": timestamp})
+    except SendError as e:
+        inf(f"reaction not sent: {e}")  # not important, the request is answered nevertheless
+
+
+def handle_request(group, group_id, text, author, timestamp):
     log = " ".join(text.split())[:200]  # one line for the log
     now = time.monotonic()  # a clock that is never adjusted
     answered[group] = [moment for moment in answered[group] if now - moment < 3600]  # forget the older ones
@@ -135,6 +148,7 @@ def handle_request(group, group_id, text):
     informed.discard(group)
 
     inf(f"{group}: request: {log}")
+    acknowledge(group_id, author, timestamp)
     if text == "?":
         answer = HELP
     elif text == "!":
@@ -164,7 +178,8 @@ def handle_line(line):
     if age > MAX_AGE_SECONDS:
         inf(f"{group}: ignored, {age / 60:.0f} minutes old: {text[:200]!r}")
         return
-    handle_request(group, group_id, text)
+    # the id of the author, because the phone number can be hidden
+    handle_request(group, group_id, text, envelope.get("sourceUuid") or envelope.get("sourceNumber"), envelope.get("timestamp"))
 
 
 def watch():

@@ -124,7 +124,8 @@ examples:
     parser.add_argument('--maxPeople', type=positive, default=2, help='kind "years": draw one up to this many persons')
     parser.add_argument('--minYears', type=positive, default=4, help='kind "years": at least this many different years')
     parser.add_argument('--peopleGroup', default='people', help='parent keyword of all persons')
-    parser.add_argument('--maxVideoMB', type=positive, default=500, help='ignore larger videos')
+    parser.add_argument('--maxVideoMB', type=positive, default=1000,
+                        help='ignore larger videos, because it takes too long to reduce them before sending')
     parser.add_argument('--seed', help='any text; the same text gives the same result, for testing')
     parser.add_argument('--listTags', action='store_true', help='only show all keywords with number of files and years')
     parser.add_argument('-v', '--verbose', action='store_true', help='enable verbose output')
@@ -202,9 +203,14 @@ def read_files(path, max_video_bytes):
             continue
         if entry["type"] != "video" or size <= max_video_bytes:
             files.append(File(entry))
+        else:
+            vrb(f"too large, {size // 1000000} MB:", entry["path"])
     if missing > len(entries) / 2 or not entries:
         raise RuntimeError(f"{missing} of the {len(entries)} files in the index do not exist. Is the folder mounted?")
-    vrb(f"{len(files)} files, {missing} missing, {len(entries) - missing - len(files)} videos too large")
+    vrb(f"{len(files)} files, {missing} missing")
+    too_large = len(entries) - missing - len(files)
+    if too_large:  # always shown, otherwise nobody knows why a video is never sent
+        inf(f"{too_large} videos ignored, because they are larger than --maxVideoMB ({max_video_bytes // 1000000})")
     return files
 
 
