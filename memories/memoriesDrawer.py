@@ -124,7 +124,7 @@ examples:
     parser.add_argument('--maxPeople', type=positive, default=2, help='kind "years": draw one up to this many persons')
     parser.add_argument('--minYears', type=positive, default=4, help='kind "years": at least this many different years')
     parser.add_argument('--peopleGroup', default='people', help='parent keyword of all persons')
-    parser.add_argument('--maxVideoMB', type=positive, default=50, help='ignore larger videos')
+    parser.add_argument('--maxVideoMB', type=positive, default=500, help='ignore larger videos')
     parser.add_argument('--seed', help='any text; the same text gives the same result, for testing')
     parser.add_argument('--listTags', action='store_true', help='only show all keywords with number of files and years')
     parser.add_argument('-v', '--verbose', action='store_true', help='enable verbose output')
