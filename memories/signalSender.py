@@ -39,13 +39,13 @@ WORK_FOLDER = "/var/lib/sendMan"  # for the copies that are sent. Not /tmp, beca
 # size and quality of the copies that are sent
 MAX_PIXELS = 1280  # longer side of the reduced pictures
 JPEG_QUALITY = 70  # up to 95, larger is better
-MAX_VIDEO_SECONDS = 43  # longer videos are cut off after this time. 0 = never. The most perfect video in the world has 33 s
+MAX_VIDEO_SECONDS = 30  # sendManJson.py cuts off longer videos after this time, 0 = never. sendManFolder.py sends the full length
 MAX_VIDEO_PIXELS = 1280  # longer side of the reduced videos
 VIDEO_CRF = 24  # quality, smaller is better. 6 less doubles the size, unless MAX_VIDEO_KILOBITS limits it
-MAX_VIDEO_KILOBITS = 950  # data rate per second, with sound about 1800 equals 14 MB per minute at most
+MAX_VIDEO_KILOBITS = 1800  # data rate per second, with sound about 14 MB per minute at most
 MIN_VIDEO_KILOBITS = 400  # with less, the video would look too bad
-AUDIO_KILOBITS = 64
-MAX_VIDEO_MB = 30  # longer videos get a lower data rate, so that they still fit
+AUDIO_KILOBITS = 80
+MAX_VIDEO_MB = 50  # longer videos get a lower data rate, so that they still fit
 
 VIDEO_TIMEOUT_SECONDS = 3600  # for reducing one video
 TIMEOUT_SECONDS = 900  # for one message. Uploading videos can take long
@@ -113,12 +113,12 @@ def reduce_picture(source, target):
         image.save(target, "JPEG", quality=JPEG_QUALITY, icc_profile=profile)
 
 
-def reduce_video(source, target):
+def reduce_video(source, target, max_seconds):
     # length in seconds, for the highest data rate at which the copy still fits into MAX_VIDEO_MB
     probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f"file:{source}"]
     seconds = float(subprocess.run(probe, capture_output=True, encoding="utf-8", check=True).stdout)
-    if MAX_VIDEO_SECONDS:
-        seconds = min(seconds, MAX_VIDEO_SECONDS)
+    if max_seconds:
+        seconds = min(seconds, max_seconds)
     kilobits = min(MAX_VIDEO_KILOBITS, int(MAX_VIDEO_MB * 8000 / max(seconds, 1)) - AUDIO_KILOBITS)
     if kilobits < MIN_VIDEO_KILOBITS:
         raise ValueError(f"video is too long, {seconds / 60:.0f} minutes")
@@ -141,10 +141,10 @@ def reduce_video(source, target):
         raise ValueError(f"ffmpeg: {result.stderr.strip()[-300:]}")
 
 
-def prepare(source, target):
+def prepare(source, target, max_seconds):
     '''reduced copy of a picture or video, without metadata'''
     if source.lower().endswith(VIDEOS):
-        reduce_video(source, target)
+        reduce_video(source, target, max_seconds)
     else:
         reduce_picture(source, target)
     os.chmod(target, 0o644)  # the signal-cli service runs as another user
@@ -175,8 +175,9 @@ def call_service(socket_path, method, params):
     raise ServiceError("the signal-cli service closed the connection before the confirmation")
 
 
-def send(args, group_id, text, files=()):
-    '''sends one message with a text and any number of files, returns only if it was confirmed. args = the common options'''
+def send(args, group_id, text, files=(), max_seconds=0):
+    '''sends one message with a text and any number of files, returns only if it was confirmed. args = the common options,
+    max_seconds = longer videos are cut off, 0 = never'''
     description = " | ".join([text.replace("\n", " ")[:80] or "(no text)", *files])
     if args.dryRun:
         inf("dry run, not sent:", description)
@@ -190,7 +191,7 @@ def send(args, group_id, text, files=()):
             extension = ".mp4" if source.lower().endswith(VIDEOS) else ".jpg"
             copy = os.path.join(folder, f"{number}{extension}")  # neutral names, the original name is not sent
             try:
-                prepare(source, copy)
+                prepare(source, copy, max_seconds)
                 copies.append(copy)
             except Exception as e:  # a damaged file can cause many kinds of errors
                 unreadable.append(f"cannot read {source}: {type(e).__name__}: {e}")

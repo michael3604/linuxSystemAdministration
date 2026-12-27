@@ -50,7 +50,7 @@ technical documentation:
       julia, 2018, 2020   from 2018 to 2020
       !                   the usual selection of the group once more, like sendManAutoSend.bsh
       ?                   help
-      Each request is acknowledged at once with the reaction {ACKNOWLEDGE}, because pictures can take a while.
+      The reaction to the message shows the state: {WAITING} in progress, {DONE} done, {NOT_DONE} nothing found or error
     ignored
       - messages without text, and pictures with a text, because somebody just shows them to the others
       - messages that are older than {MAX_AGE_SECONDS // 60} minutes, e.g. after a longer interruption
@@ -64,7 +64,11 @@ example, shows requests without answering them:
     return parser.parse_args()
 
 
-ACKNOWLEDGE = "\N{THUMBS UP SIGN}"
+# reactions to a request
+WAITING = "\N{HOURGLASS WITH FLOWING SAND}"
+DONE = "\N{WHITE HEAVY CHECK MARK}"  # is green, in spite of its name
+NOT_DONE = "\N{CROSS MARK}"
+
 RECONNECT_SECONDS = 10
 MAX_AGE_SECONDS = 600
 MAX_PER_HOUR = 10
@@ -122,13 +126,13 @@ def send_memories(group, options):
     return FAILED if sent.returncode != 0 else None  # sendManJson.py has already reported the error by itself
 
 
-def acknowledge(group_id, author, timestamp):
-    '''reacts to a message with an emoji. The message is identified by its author and its time stamp'''
+def react(emoji, group_id, author, timestamp):
+    '''reacts to a message with an emoji, which replaces the previous one. A message is identified by its author and time stamp'''
     if args.dryRun:
         return
     try:
         call_service(args.socket, "sendReaction",
-                     {"groupId": group_id, "emoji": ACKNOWLEDGE, "targetAuthor": author, "targetTimestamp": timestamp})
+                     {"groupId": group_id, "emoji": emoji, "targetAuthor": author, "targetTimestamp": timestamp})
     except SendError as e:
         inf(f"reaction not sent: {e}")  # not important, the request is answered nevertheless
 
@@ -148,15 +152,21 @@ def handle_request(group, group_id, text, author, timestamp):
     informed.discard(group)
 
     inf(f"{group}: request: {log}")
-    acknowledge(group_id, author, timestamp)
-    if text == "?":
-        answer = HELP
-    elif text == "!":
-        answer = send_memories(group, [])  # without options, only the filter of the group applies
-    else:
-        answer = send_memories(group, parse_request(text))
-    if answer:
-        send(args, group_id, answer.replace("{request}", text[:200]))
+    react(WAITING, group_id, author, timestamp)
+    result = NOT_DONE  # stays like this if an error occurs below
+    try:
+        if text == "?":
+            send(args, group_id, HELP)
+            result = DONE
+        else:
+            # "!" = without options, so only the filter of the group applies
+            answer = send_memories(group, [] if text == "!" else parse_request(text))
+            if answer:
+                send(args, group_id, answer.replace("{request}", text[:200]))
+            else:
+                result = DONE
+    finally:  # in any case, otherwise the hourglass would stay forever
+        react(result, group_id, author, timestamp)
 
 
 def handle_line(line):

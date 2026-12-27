@@ -20,7 +20,7 @@ import json
 import sys
 
 # signalSender.py is in the same folder, python always searches there. It also makes ../lib known, so it has to come first
-from signalSender import SendError, ServiceError, add_common_arguments, read_captions, read_group_id, send
+from signalSender import MAX_VIDEO_SECONDS, SendError, ServiceError, add_common_arguments, read_captions, read_group_id, send
 from messages import inf, wrn, err, set_verbose
 
 
@@ -84,7 +84,7 @@ def main():
     failed = []
     for text, files in messages:
         try:
-            send(args, group_id, text, files)
+            send(args, group_id, text, files, MAX_VIDEO_SECONDS)
         except SendError as e:
             failed.append(str(e))
             if isinstance(e, ServiceError):
