@@ -48,7 +48,6 @@ technical documentation:
       - If a name exists several times, the parent can be added: "people|Paul".
     kind "tags"
       1) draw a random file, 2) draw one or more of its keywords, 3) add random files that have all of these keywords.
-      The files are spread evenly over the years, and within a year over the days.
       If too few files have all drawn keywords, only one of them is used, then another file is drawn.
       With --tag, only files with these keywords take part. They are sent even if there are fewer than --count.
       With --tags, the number of keywords is more important than the number of files: if no combination has --count files,
@@ -120,6 +119,11 @@ examples:
     parser.add_argument('--pick', choices=['image', 'day', 'month', 'year'], default='image',
                         help='how the first file is drawn: any file, or first a random day, month or year\n'
                              'and then a file of it, so that periods with many files are not preferred')
+    parser.add_argument('--spread', choices=['image', 'day', 'year'], default='image',
+                        help='how the other files are drawn:\n'
+                             'image: each file equally often. The fewest repetitions\n'
+                             'day:   each day equally often. Less often several files of the same day\n'
+                             'year:  each year equally often. Files of years with few files are repeated often')
     parser.add_argument('--yearsChance', type=percent, default=30, metavar='PERCENT', help='how often the kind "years" is used')
     parser.add_argument('--maxPeople', type=positive, default=2, help='kind "years": draw one up to this many persons')
     parser.add_argument('--minYears', type=positive, default=4, help='kind "years": at least this many different years')
@@ -311,15 +315,19 @@ def group_by(files, attribute):
     return list(groups.values())
 
 
-def spread(files, count, rng):
-    '''choose "count" files, evenly over the years and within a year evenly over the days'''
-    years = []
-    for year in group_by(files, "year"):
-        days = group_by(year, "day")
+def spread(files, count, by, rng):
+    '''choose "count" files at random, see --spread'''
+    if by == "image":
+        return rng.sample(files, min(count, len(files)))
+    days = group_by(files, "day")
+    for day in days:
+        rng.shuffle(day)
+    if by == "year":  # one list per year, in which the days take turns
+        years = defaultdict(list)
         for day in days:
-            rng.shuffle(day)
-        years.append(take_turns(days, rng))
-    return take_turns(years, rng)[:count]
+            years[day[0].year].append(day)
+        days = [take_turns(year, rng) for year in years.values()]
+    return take_turns(days, rng)[:count]
 
 
 def closest_in_time(start, others, count):
@@ -364,10 +372,10 @@ def select_normal(files, fixed, args, rng):
             drawn = draw_exactly(files, drawable, number, args, rng)
             if drawn:
                 tags, found = drawn
-                return "tags", fixed + [tag.name for tag in tags], spread(found, args.count, rng)
+                return "tags", fixed + [tag.name for tag in tags], spread(found, args.count, args.spread, rng)
             inf(f"no {len(fixed) + number} keywords have {args.minFiles} files in common, trying fewer keywords")
     if fixed:
-        return "tags", fixed, spread(files, args.count, rng)
+        return "tags", fixed, spread(files, args.count, args.spread, rng)
 
     untagged = [file for file in files if not drawable[file]]
     for _ in range(ATTEMPTS):
@@ -382,7 +390,7 @@ def select_normal(files, fixed, args, rng):
             found = with_all(files, attempt)
             if len(found) >= args.count:
                 others = [file for file in found if file is not start]
-                return "tags", [tag.name for tag in attempt], [start] + spread(others, args.count - 1, rng)
+                return "tags", [tag.name for tag in attempt], [start] + spread(others, args.count - 1, args.spread, rng)
         vrb("too few files for", " + ".join(tag.path for tag in tags))
     raise NothingFound(f"no keyword with at least {args.count} files, see --listTags")
 
@@ -393,10 +401,12 @@ def select_years(files, args, rng):
     candidates = [file for file in files if persons[file]]
     for _ in range(ATTEMPTS if candidates else 0):
         tags = draw_tags(persons[draw_file(candidates, args.pick, rng)], rng.randint(1, args.maxPeople), rng)
-        years = group_by(with_all(files, tags), "year")
-        if len(years) >= args.minYears:
-            years = rng.sample(years, min(args.count, len(years)))  # random, different years
-            return "years", [tag.name for tag in tags], [rng.choice(year) for year in years]
+        found = with_all(files, tags)
+        chosen = {}  # {year: file}
+        for file in spread(found, len(found), args.spread, rng):  # all files in random order
+            chosen.setdefault(file.year, file)  # keeps only the first file of each year
+        if len(chosen) >= args.minYears:
+            return "years", [tag.name for tag in tags], list(chosen.values())[:args.count]
     vrb(f"no person with at least {args.minYears} years, using another kind instead")
     return None
 
