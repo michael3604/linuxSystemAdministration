@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Sends the usual selection to one group. What is sent is defined only in the filter of the group in /etc/3604/sendMan/groups.conf
+# usage:   sendManAutoSend.bsh GROUP
+# example for /etc/crontab:
+#   0 9 * * * root /scripts/memories/sendManAutoSend.bsh family
+title="sends the usual selection to one group"
+folder="$(dirname "$0")"
+source "$folder/../lib/messages.lib.bsh" # creates functions inf, vrb, wrn, and err
+
+[[ $# -eq 1 ]] || err "usage: $(basename "$0") GROUP"
+
+"$folder/memoriesDrawer.py" --for "$1" | "$folder/sendManJson.py"
+status=("${PIPESTATUS[@]}") # exit codes of both scripts
+
+case "${status[0]}" in
+    0)   exit "${status[1]}" ;; # errors of sendManJson.py were already reported by itself
+    2|3) err "$1: no selection. Wrong option in the filter, or no matching file (memoriesDrawer.py exit code ${status[0]})" ;;
+    *)   exit 1 ;; # already reported by memoriesDrawer.py
+esac

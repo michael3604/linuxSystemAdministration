@@ -20,3 +20,7 @@
 old/
 backups/
 *.bak
+
+# python
+__pycache__/
+*.py[cod]

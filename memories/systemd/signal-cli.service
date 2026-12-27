@@ -1,0 +1,19 @@
+# The only program that uses the Signal account. All others send and receive through its socket.
+# Installation: see README.md, section 8
+[Unit]
+Description=signal-cli, sends and receives Signal messages for sendMan
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=signal-cli
+# creates /run/signal-cli. Only the user signal-cli and root may use the socket in it
+RuntimeDirectory=signal-cli
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/bin/signal-cli --config /var/lib/signal-cli daemon --socket /run/signal-cli/socket --no-receive-stdout --ignore-attachments --ignore-stories
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

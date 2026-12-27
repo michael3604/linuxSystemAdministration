@@ -1,5 +1,5 @@
 HASH                                                              FILE
-a2203d37aaef381923f635656d80838bcb3d309b84aa2fadbca315f0b6020d01  .gitignore
+22761e0ffae5ac8a94dbcd1b0e2cfdd78c07c60bb37f81d543c6f42905a5b178  .gitignore
 22acf109d7fa678ad2d5a731ab7284e9b138aad98b6922ba15f766af0164e33e  LICENSE
 4fe72916ff2faedec98ef24ca6149c1d4a93b4135476615bf3e491730440835f  backup-borg.bsh
 0f4094c824d5e19cc7b21714f3efbf05057a7c8fc59358b9d725827ebe5a41db  backup-root-main.bsh
@@ -72,7 +72,6 @@ c5a418e83292d5283a50d8493bade7d73b7298ae4bacdd4697165fc528f1f0cc  lantern/server
 30b3130ae8c9802104f7bf6d606bcbdbd9ce040b9cfc92baa92350daf3f82d31  lantern/tools/lantern-db-status
 3cff93cb6ce877d74185aec935f7eb789f4f3a60a6aa608a60c7888149b3041b  lantern/tools/lantern-reset-state
 40d70890c4dc47f9c1f4859e038a44f3f7f8c8aeae4afe6a63e8eef6c674888d  lantern/update.sh
-b2de73d77ca7345df494e1c2c2151ee578c400b7791acaff71626b8a88452b0f  lib/__pycache__/messages.cpython-313.pyc
 e54d69e6e7fd80de8a770cfde624ef02068d466b7da3bc8003074872105fd4d0  lib/argParser.lib.bsh
 5d7c4acf5bf7c66269e1fcd76577e34ac0a6fee6511395bf591429fab8b6cd57  lib/lock.lib.bsh
 b13f1f6c2273aac73721fd1fcc23ff33ad52a77cf67c015a8d9b0eb8ad2d83fb  lib/messages.lib.bsh
@@ -81,6 +80,14 @@ b13f1f6c2273aac73721fd1fcc23ff33ad52a77cf67c015a8d9b0eb8ad2d83fb  lib/messages.l
 c9fb54c14dbeaa7379d6aeb5e739867ddc424ef0487f89fda75a7a866b854640  lib/success.lib.bsh
 d1df896598eb8b2f92208bc83b58f44cc42032dc74509801436e94c8988499ee  lxc-exec.bsh
 7f2653fff6008dc02a9c36d155d7203d15ef634ed14a51d13c7a1f20364de4a7  lxcMajorUpgrader.bsh
+2e1e6deffd8b1e0d30a8893c7e33d3a6a076c347d05d1d20871e3f8670a6fd50  memories/memoriesDrawer.py
+6bc554026f7f8dcb3dbd4000730444f45ee39dd18724336dc9f11109f614a2d2  memories/memoriesIndexer.py
+b308fa9105711eb586c419084dbe28d33de2fd63a4c13d77accb3439b98c4391  memories/sendManAutoSend.bsh
+2b7585b4722b20077048c011ee828208e86edbf10abba179918e4b5dabf10b71  memories/sendManFolder.py
+94d00eee733276f206d57a79ed0f1067d74d77ad9232f0e8f240d8385606d449  memories/sendManJson.py
+36566e959751dedd3feef0860aa97d6bf85f483a66cbca076895552eed6925e2  memories/sendManWatcher.py
+751482d6ca61fa68abd2879586b08067c209901f7510471e3864815bac1a90c7  memories/signalSender.py
+af8ee7efb51f2d409ec0480ad42966cf9bebc9d47ce3275b79d54a11507a8c1e  memories/systemd/signal-cli.service
 b6e52db33b9bb00cbc6c9e086a255152208a43b8b007a62fb640cb9a0c66bd27  networkChecker.bsh
 ff2e168f40c5d1c11eaf3276241506747ddbd03655211994b838274ad836cab3  os-upgrader.bsh
 b24e65b01bf104a8269c1de524ee2ff162965c99591949326f488615c3ada005  paperChecker.bsh
