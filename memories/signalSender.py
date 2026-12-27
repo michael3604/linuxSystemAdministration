@@ -39,13 +39,13 @@ WORK_FOLDER = "/var/lib/sendMan"  # for the copies that are sent. Not /tmp, beca
 # size and quality of the copies that are sent
 MAX_PIXELS = 1280  # longer side of the reduced pictures
 JPEG_QUALITY = 70  # up to 95, larger is better
-MAX_VIDEO_SECONDS = 30  # longer videos are cut off after this time. 0 = never
+MAX_VIDEO_SECONDS = 43  # longer videos are cut off after this time. 0 = never. The most perfect video in the world has 33 s
 MAX_VIDEO_PIXELS = 1280  # longer side of the reduced videos
 VIDEO_CRF = 24  # quality, smaller is better. 6 less doubles the size, unless MAX_VIDEO_KILOBITS limits it
-MAX_VIDEO_KILOBITS = 1800  # data rate per second, with sound about 14 MB per minute at most
+MAX_VIDEO_KILOBITS = 950  # data rate per second, with sound about 1800 equals 14 MB per minute at most
 MIN_VIDEO_KILOBITS = 400  # with less, the video would look too bad
-AUDIO_KILOBITS = 80
-MAX_VIDEO_MB = 50  # longer videos get a lower data rate, so that they still fit
+AUDIO_KILOBITS = 64
+MAX_VIDEO_MB = 30  # longer videos get a lower data rate, so that they still fit
 
 VIDEO_TIMEOUT_SECONDS = 3600  # for reducing one video
 TIMEOUT_SECONDS = 900  # for one message. Uploading videos can take long
