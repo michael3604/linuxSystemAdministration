@@ -1,0 +1,13 @@
+# Answers requests for memories in Signal groups. Installation: see README.md, section 8
+[Unit]
+Description=sendManWatcher, answers requests for memories in Signal groups
+Wants=signal-cli.service
+After=signal-cli.service
+
+[Service]
+ExecStart=/scripts/memories/sendManWatcher.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
