@@ -101,7 +101,7 @@ fi
 
 if [[ $reset -eq 1 ]]; then
   wrn "removing download folder"
-  rm -rf "download"
+  rm -rf "$download"
 fi
 
 
